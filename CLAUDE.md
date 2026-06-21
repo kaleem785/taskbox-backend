@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```sh
 # Development
-pnpm start:dev          # watch mode, http://localhost:3000, Swagger at /docs
+pnpm start:dev          # watch mode, http://localhost:3001, Swagger at /docs
 pnpm start:debug        # debug + watch
 
 # Build & production

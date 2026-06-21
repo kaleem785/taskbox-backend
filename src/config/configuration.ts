@@ -42,7 +42,7 @@ export interface AppConfig {
 
 export default (): AppConfig => ({
   nodeEnv: (process.env.NODE_ENV as AppConfig['nodeEnv']) ?? 'development',
-  port: parseInt(process.env.PORT ?? '3000', 10),
+  port: parseInt(process.env.PORT ?? '3001', 10),
   frontendOrigin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173',
   database: {
     url: process.env.DATABASE_URL ?? '',
