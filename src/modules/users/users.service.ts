@@ -29,14 +29,14 @@ export class UsersService {
     email: string;
     password: string;
     name: string;
-    role?: Role;
+    roles?: Role[];
   }): Promise<User> {
     return this.prisma.user.create({
       data: {
         email: input.email.toLowerCase(),
         passwordHash: await this.hashPassword(input.password),
         name: input.name,
-        role: input.role ?? Role.ADMIN,
+        roles: input.roles ?? [Role.ADMIN],
       },
     });
   }
@@ -49,6 +49,9 @@ export class UsersService {
   }
 
   async verifyPassword(user: User, plain: string): Promise<boolean> {
+    // A not-yet-activated account (admin-added partner) has no password set and
+    // therefore cannot log in until it activates via the reset-password flow.
+    if (!user.passwordHash) return false;
     return argon2.verify(user.passwordHash, plain);
   }
 

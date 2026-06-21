@@ -58,14 +58,4 @@ export class VerificationGateway
   onChangesRequested(payload: unknown) {
     this.server?.to(ADMIN_ROOM).emit('applicant.changesRequested', payload);
   }
-
-  @OnEvent(VERIFICATION_EVENTS.APPLICANT_TEST_SCHEDULED)
-  onTestScheduled(payload: unknown) {
-    this.server?.to(ADMIN_ROOM).emit('applicant.testScheduled', payload);
-  }
-
-  @OnEvent(VERIFICATION_EVENTS.APPLICANT_TEST_SCORED)
-  onTestScored(payload: unknown) {
-    this.server?.to(ADMIN_ROOM).emit('applicant.testScored', payload);
-  }
 }

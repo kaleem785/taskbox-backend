@@ -21,8 +21,6 @@ import {
   CreateApplicantDto,
   RejectApplicantDto,
   RequestChangesDto,
-  ScheduleTestDto,
-  ScoreTestDto,
   UpdateApplicantDto,
   UpdateDocumentDto,
 } from './dto/applicant.dto';
@@ -79,26 +77,6 @@ export class VerificationController {
     @CurrentUser() user: AuthUser,
   ) {
     return this.service.requestChanges(id, dto, { id: user.id, name: user.email });
-  }
-
-  @Roles(Role.ADMIN)
-  @Post(':id/schedule-test')
-  scheduleTest(
-    @Param('id') id: string,
-    @Body() dto: ScheduleTestDto,
-    @CurrentUser() user: AuthUser,
-  ) {
-    return this.service.scheduleTest(id, dto, { id: user.id, name: user.email });
-  }
-
-  @Roles(Role.ADMIN, Role.EXAMINER)
-  @Post(':id/score-test')
-  scoreTest(
-    @Param('id') id: string,
-    @Body() dto: ScoreTestDto,
-    @CurrentUser() user: AuthUser,
-  ) {
-    return this.service.scoreTest(id, dto, { id: user.id, name: user.email });
   }
 
   @Roles(Role.ADMIN)

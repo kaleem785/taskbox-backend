@@ -1,19 +1,16 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { ApplicantExperience, ApplicantStatus, DocumentStatus, DocumentType, PartnerTier } from '../../../prisma/client';
-import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayUnique,
   IsArray,
-  IsBoolean,
+  IsDateString,
   IsEmail,
   IsEnum,
-  IsInt,
+  IsIn,
   IsOptional,
   IsString,
   Length,
-  Max,
-  Min,
 } from 'class-validator';
 
 export class CreateApplicantDto {
@@ -35,6 +32,22 @@ export class CreateApplicantDto {
   @IsOptional()
   @IsString()
   cnic?: string;
+
+  @ApiPropertyOptional({ example: '+923011112222' })
+  @IsOptional()
+  @IsString()
+  whatsapp?: string;
+
+  @ApiPropertyOptional({ enum: ['Male', 'Female'] })
+  @IsOptional()
+  @IsString()
+  @IsIn(['Male', 'Female'])
+  gender?: string;
+
+  @ApiPropertyOptional({ description: 'Date of birth (ISO date)' })
+  @IsOptional()
+  @IsDateString()
+  dob?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -100,73 +113,6 @@ export class RequestChangesDto {
   @IsString()
   @Length(1, 1000)
   feedback!: string;
-}
-
-export class ScheduleTestDto {
-  @ApiProperty()
-  @IsString()
-  scheduledAt!: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  venueName?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  examinerUserId?: string;
-}
-
-export class ScoreTestDto {
-  @ApiProperty()
-  @IsBoolean()
-  attended!: boolean;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  @Max(20)
-  scoreSafety?: number;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  @Max(20)
-  scoreTools?: number;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  @Max(30)
-  scorePractical?: number;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  @Max(15)
-  scoreCustomer?: number;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(0)
-  @Max(15)
-  scoreDocs?: number;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  notes?: string;
 }
 
 export class ApproveApplicantDto {

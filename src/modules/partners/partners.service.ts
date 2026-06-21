@@ -3,6 +3,7 @@ import { DocumentType, Partner, Prisma } from '../../prisma/client';
 
 import { buildPaginatedMeta, Paginated } from '../../common/dto/pagination.dto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { PartnerAuthService } from '../auth/partner-auth.service';
 import { ZonesService } from '../zones/zones.service';
 import {
   CreatePartnerDto,
@@ -14,6 +15,7 @@ export class PartnersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly zones: ZonesService,
+    private readonly partnerAuth: PartnerAuthService,
   ) {}
 
   async list(params: {
@@ -64,60 +66,91 @@ export class PartnersService {
     return { data: items, meta: buildPaginatedMeta(page, limit, total) };
   }
 
-  async get(id: string) {
-    const partner = await this.prisma.partner.findUnique({
-      where: { id },
+  private static readonly DETAIL_INCLUDE = {
+    category: { select: { id: true, name: true } },
+    city: { select: { id: true, name: true, province: true } },
+    documents: { orderBy: { type: 'asc' } },
+    areas: {
       include: {
-        category: { select: { id: true, name: true } },
-        city: { select: { id: true, name: true, province: true } },
-        documents: { orderBy: { type: 'asc' } },
-        areas: {
+        area: { select: { id: true, name: true, cityId: true } },
+      },
+    },
+    zones: {
+      include: {
+        zone: {
           include: {
-            area: { select: { id: true, name: true, cityId: true } },
-          },
-        },
-        zones: {
-          include: {
-            zone: {
-              include: {
-                area: {
-                  select: {
-                    id: true,
-                    name: true,
-                    city: { select: { id: true, name: true } },
-                  },
-                },
+            area: {
+              select: {
+                id: true,
+                name: true,
+                city: { select: { id: true, name: true } },
               },
             },
           },
         },
       },
+    },
+  } satisfies Prisma.PartnerInclude;
+
+  async get(id: string) {
+    const partner = await this.prisma.partner.findUnique({
+      where: { id },
+      include: PartnersService.DETAIL_INCLUDE,
+    });
+    if (!partner) throw new NotFoundException('Partner not found');
+    return partner;
+  }
+
+  /** Partner-app "my profile" lookup, keyed by the logged-in user. */
+  async getByUserId(userId: string) {
+    const partner = await this.prisma.partner.findUnique({
+      where: { userId },
+      include: PartnersService.DETAIL_INCLUDE,
     });
     if (!partner) throw new NotFoundException('Partner not found');
     return partner;
   }
 
   async create(input: CreatePartnerDto): Promise<Partner> {
-    const { areaIds, zoneIds, dob, ...rest } = input;
+    const { areaIds, zoneIds, dob, sendInvite = true, ...rest } = input;
     await this.zones.assertValidCoverage(input.cityId, areaIds, zoneIds);
-    // Unique-constraint (P2002) conflicts on phone/email/cnic/whatsapp are
-    // mapped to a friendly, field-named 409 by the global HttpExceptionFilter.
-    return this.prisma.partner.create({
-      data: {
-        ...rest,
-        ...(dob ? { dob: new Date(dob) } : {}),
-        areas: areaIds?.length
-          ? { create: areaIds.map((areaId) => ({ areaId })) }
-          : undefined,
-        zones: zoneIds?.length
-          ? { create: zoneIds.map((zoneId) => ({ zoneId })) }
-          : undefined,
-      },
+
+    // Admin-add provisions a brand-new login identity (no prior account): a
+    // User(roles:[PARTNER], passwordHash:null) plus a 7-day activation token.
+    // Unique-constraint (P2002) conflicts on phone/email/cnic/whatsapp roll the
+    // whole transaction back and are mapped to a friendly field-named 409 by the
+    // global HttpExceptionFilter.
+    const { partner, otp } = await this.prisma.$transaction(async (tx) => {
+      const user = await this.partnerAuth.provisionNewPartnerUser(tx, {
+        email: rest.email,
+        name: rest.name,
+      });
+      const created = await tx.partner.create({
+        data: {
+          ...rest,
+          userId: user.id,
+          ...(dob ? { dob: new Date(dob) } : {}),
+          areas: areaIds?.length
+            ? { create: areaIds.map((areaId) => ({ areaId })) }
+            : undefined,
+          zones: zoneIds?.length
+            ? { create: zoneIds.map((zoneId) => ({ zoneId })) }
+            : undefined,
+        },
+      });
+      const activationOtp = await this.partnerAuth.issueActivationTx(tx, user.id);
+      return { partner: created, otp: activationOtp };
     });
+
+    // Email only after the transaction commits (no email on a rolled-back write).
+    if (sendInvite) {
+      await this.partnerAuth.sendWelcomeEmail(partner.email!, partner.name, otp);
+    }
+    return partner;
   }
 
   async update(id: string, input: UpdatePartnerDto): Promise<Partner> {
-    const { areaIds, zoneIds, dob, ...rest } = input;
+    const { areaIds, zoneIds, dob, sendInvite: _sendInvite, ...rest } = input;
     // Validate against the partner's effective city (incoming, else stored).
     let cityId = input.cityId;
     if (cityId === undefined && (areaIds || zoneIds)) {
@@ -157,6 +190,19 @@ export class PartnersService {
 
   setAvailability(id: string, availability: boolean): Promise<Partner> {
     return this.prisma.partner.update({ where: { id }, data: { availability } });
+  }
+
+  /** Self-scoped availability toggle from the partner app, keyed by user. */
+  async setAvailabilityByUserId(userId: string, availability: boolean): Promise<Partner> {
+    const partner = await this.prisma.partner.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    if (!partner) throw new NotFoundException('Partner not found');
+    return this.prisma.partner.update({
+      where: { id: partner.id },
+      data: { availability },
+    });
   }
 
   /**

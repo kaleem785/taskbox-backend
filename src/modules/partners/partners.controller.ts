@@ -10,6 +10,10 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { DocumentType, Role } from '../../prisma/client';
 
+import {
+  AuthUser,
+  CurrentUser,
+} from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import {
   AssignZonesDto,
@@ -42,6 +46,24 @@ export class PartnersController {
       availability:
         q.availability === 'true' ? true : q.availability === 'false' ? false : undefined,
     });
+  }
+
+  // ── Partner-app self routes (PARTNER role) ────────────────────────────────
+  // Declared above `:id` so "me" is never parsed as a partner id.
+
+  @Roles(Role.PARTNER)
+  @Get('me')
+  getMe(@CurrentUser() user: AuthUser) {
+    return this.partners.getByUserId(user.id);
+  }
+
+  @Roles(Role.PARTNER)
+  @Patch('me/availability')
+  setMyAvailability(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: ToggleAvailabilityDto,
+  ) {
+    return this.partners.setAvailabilityByUserId(user.id, dto.availability);
   }
 
   @Get(':id')

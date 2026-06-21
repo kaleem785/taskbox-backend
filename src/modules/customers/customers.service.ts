@@ -1,5 +1,15 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
-import { Customer, CustomerAddress, CustomerStatus, Prisma } from '../../prisma/client';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  Customer,
+  CustomerAddress,
+  CustomerStatus,
+  Prisma,
+  Role,
+} from '../../prisma/client';
 
 import {
   buildPaginatedMeta,
@@ -8,6 +18,7 @@ import {
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   CreateCustomerDto,
+  CreateMyCustomerDto,
   CustomerAddressDto,
   UpdateCustomerAddressDto,
   UpdateCustomerDto,
@@ -73,6 +84,57 @@ export class CustomersService {
 
   create(input: CreateCustomerDto): Promise<Customer> {
     return this.prisma.customer.create({ data: input });
+  }
+
+  // ── Customer-app self profile ─────────────────────────────────────────────
+
+  /**
+   * Customer-app "complete profile" step: create the Customer linked to the
+   * logged-in user and add the CUSTOMER role (additive — a partner who's also a
+   * customer keeps PARTNER). Phone uniqueness conflicts surface as a 409.
+   */
+  async createMyProfile(userId: string, input: CreateMyCustomerDto): Promise<Customer> {
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { id: true, name: true, email: true, roles: true },
+    });
+    const existing = await this.prisma.customer.findUnique({ where: { userId } });
+    if (existing) {
+      throw new ConflictException('Customer profile already exists for this account');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const customer = await tx.customer.create({
+        data: {
+          userId,
+          name: user.name,
+          email: user.email,
+          phone: input.phone,
+          cityId: input.cityId,
+        },
+      });
+      const roles = Array.from(new Set([...user.roles, Role.CUSTOMER]));
+      await tx.user.update({ where: { id: userId }, data: { roles: { set: roles } } });
+      return customer;
+    });
+  }
+
+  /** Customer-app "my profile" read, keyed by the logged-in user. */
+  async getMyProfile(userId: string) {
+    const customer = await this.prisma.customer.findUnique({
+      where: { userId },
+      include: {
+        addresses: {
+          orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }],
+          include: {
+            assignedZone: { select: { id: true, name: true } },
+            city: { select: { id: true, name: true } },
+          },
+        },
+        city: { select: { id: true, name: true, province: true } },
+      },
+    });
+    if (!customer) throw new NotFoundException('Customer profile not found');
+    return customer;
   }
 
   update(id: string, input: UpdateCustomerDto): Promise<Customer> {

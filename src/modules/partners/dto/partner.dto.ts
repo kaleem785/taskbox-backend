@@ -27,10 +27,19 @@ export class CreatePartnerDto {
   @IsString()
   phone!: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
+  @ApiProperty({
+    description: 'Login email — becomes the partner’s app account identity.',
+  })
   @IsEmail()
-  email?: string;
+  email!: string;
+
+  @ApiPropertyOptional({
+    default: true,
+    description: 'Send the welcome / set-password email so the partner can use the app.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  sendInvite?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()

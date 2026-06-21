@@ -11,12 +11,17 @@ import {
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Role } from '../../prisma/client';
 
+import {
+  AuthUser,
+  CurrentUser,
+} from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CustomerQueryDto } from './dto/customer-query.dto';
 import { CustomersService } from './customers.service';
 import {
   AssignAddressZoneDto,
   CreateCustomerDto,
+  CreateMyCustomerDto,
   CustomerAddressDto,
   UpdateCustomerAddressDto,
   UpdateCustomerDto,
@@ -38,6 +43,25 @@ export class CustomersController {
       cityId: q.cityId,
       status: q.status,
     });
+  }
+
+  // ── Customer-app self routes ──────────────────────────────────────────────
+  // Declared above `:id` so "me" is never parsed as a customer id.
+
+  // Authenticated (any role): a fresh signup with no role completes its profile.
+  @Roles()
+  @Post('me')
+  createMyProfile(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: CreateMyCustomerDto,
+  ) {
+    return this.customers.createMyProfile(user.id, dto);
+  }
+
+  @Roles(Role.CUSTOMER)
+  @Get('me')
+  getMyProfile(@CurrentUser() user: AuthUser) {
+    return this.customers.getMyProfile(user.id);
   }
 
   @Get(':id')

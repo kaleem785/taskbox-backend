@@ -77,7 +77,7 @@ The generated client lives in `src/generated/prisma/` (output of `prisma generat
 Both state machines are pure functions — no framework coupling:
 
 - `src/modules/bookings/booking-state-machine.ts` — `PENDING → AUTO_ASSIGNED / CONFIRMED → IN_PROGRESS → COMPLETED`; also `CANCELLED` from most states.
-- `src/modules/verification/state-machine.ts` — `PENDING → DOCS_REVIEW → TEST_SCHEDULED → TEST_COMPLETED → FINAL_APPROVAL → APPROVED`; `REJECTED` exits from most states.
+- `src/modules/verification/state-machine.ts` — `PENDING → DOCS_REVIEW → APPROVED`; `NEEDS_REVIEW` and `REJECTED` exit from most states (no test stage — approval is valid only from `DOCS_REVIEW`).
 
 Always call `canTransition(from, to)` / `canBookingTransition(from, to)` before mutating status.
 

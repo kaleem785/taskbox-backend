@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   Param,
   Patch,
   Post,
@@ -8,9 +9,13 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService, JwtSignOptions } from '@nestjs/jwt';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 
+import {
+  AuthUser,
+  CurrentUser,
+} from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 import { DocumentType } from '../../prisma/client';
 import { StorageService, UploadPurpose } from '../storage/storage.service';
@@ -18,8 +23,8 @@ import {
   APPLICATION_UPLOAD_SCOPE,
   ApplicationUploadGuard,
 } from './application-upload.guard';
-import { CreateApplicantDto } from './dto/applicant.dto';
 import {
+  ApplyPartnerDto,
   AppPresignedUploadDto,
   AppUpdateDocumentDto,
 } from './dto/partner-application.dto';
@@ -36,9 +41,10 @@ const DOC_PURPOSE: Record<DocumentType, UploadPurpose> = {
 };
 
 /**
- * Public, rate-limited partner-application surface for the mobile app. All
- * routes are `@Public()`; the document routes are additionally protected by the
- * short-lived scoped upload token (no admin auth, no open upload surface).
+ * Authenticated, rate-limited partner-application surface for the mobile app.
+ * Applying requires a logged-in user (any role) — a customer or fresh signup
+ * applies to become a partner. The document routes stay `@Public()` but are
+ * gated by the short-lived scoped upload token returned by `apply`.
  */
 @ApiTags('partner-application')
 @Controller('partners/apply')
@@ -50,15 +56,15 @@ export class PartnerApplicationController {
     private readonly config: ConfigService,
   ) {}
 
-  @Public()
+  @ApiBearerAuth()
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post()
   @ApiOperation({
     summary:
-      'Submit a partner application from the app (PENDING; deduped by phone). Returns a scoped upload token.',
+      'Apply to become a partner (authenticated; deduped per user). Returns a scoped upload token.',
   })
-  async apply(@Body() dto: CreateApplicantDto) {
-    const applicant = await this.verification.applyFromApp(dto);
+  async apply(@Body() dto: ApplyPartnerDto, @CurrentUser() user: AuthUser) {
+    const applicant = await this.verification.applyFromApp(user.id, dto);
     const uploadToken = await this.jwt.signAsync(
       { applicantId: applicant.id, scope: APPLICATION_UPLOAD_SCOPE },
       {
@@ -66,7 +72,16 @@ export class PartnerApplicationController {
         expiresIn: this.config.get<string>('applicationUpload.ttl') ?? '30m',
       } as JwtSignOptions,
     );
-    return { applicantId: applicant.id, uploadToken };
+    return { applicantId: applicant.id, uploadToken, status: applicant.status };
+  }
+
+  @ApiBearerAuth()
+  @Get('me')
+  @ApiOperation({
+    summary: 'The caller’s current partner application + status (null if none).',
+  })
+  myApplication(@CurrentUser() user: AuthUser) {
+    return this.verification.getMyApplication(user.id);
   }
 
   @Public()

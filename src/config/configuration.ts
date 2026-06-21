@@ -18,6 +18,10 @@ export interface AppConfig {
     /** TTL for the scoped upload token. */
     ttl: string;
   };
+  partner: {
+    /** TTL of the activation (password-reset) token emailed to admin-added partners. */
+    activationTtl: string;
+  };
   r2: {
     endpoint: string;
     bucket: string;
@@ -61,6 +65,9 @@ export default (): AppConfig => ({
       process.env.APPLICATION_UPLOAD_SECRET ??
       `${process.env.JWT_ACCESS_SECRET ?? ''}:application-upload`,
     ttl: process.env.APPLICATION_UPLOAD_TTL ?? '30m',
+  },
+  partner: {
+    activationTtl: process.env.PARTNER_ACTIVATION_TTL ?? '7d',
   },
   r2: {
     endpoint: process.env.R2_ENDPOINT ?? '',
