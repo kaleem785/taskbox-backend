@@ -32,6 +32,8 @@ export const validationSchema = Joi.object({
   APPLICATION_UPLOAD_SECRET: Joi.string().min(16).optional(),
   APPLICATION_UPLOAD_TTL: Joi.string().default('30m'),
 
+  PARTNER_ACTIVATION_TTL: Joi.string().default('7d'),
+
   R2_ENDPOINT: Joi.string().uri().allow('').default(''),
   R2_BUCKET: Joi.string().allow('').default(''),
   R2_ACCESS_KEY_ID: Joi.string().allow('').default(''),

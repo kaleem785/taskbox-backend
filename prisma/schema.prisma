@@ -18,19 +18,28 @@ datasource db {
 enum Role {
   ADMIN
   EXAMINER
+  CUSTOMER
+  PARTNER
 }
 
 model User {
   id           String   @id @default(cuid())
   email        String   @unique
-  passwordHash String
+  // Nullable: admin-added partners are provisioned with no password and set it
+  // via the activation (password-reset) email before their first login.
+  passwordHash String?
   name         String
-  role         Role     @default(ADMIN)
+  // One login identity can hold multiple business roles, e.g. [CUSTOMER, PARTNER].
+  // A fresh app signup has [] until it earns a role (CUSTOMER on profile, PARTNER on approval).
+  roles        Role[]   @default([])
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
   refreshTokens       RefreshToken[]
   passwordResetTokens PasswordResetToken[]
+  customer            Customer?
+  partner             Partner?
+  applicant           Applicant?
 
   @@map("users")
 }
@@ -394,6 +403,7 @@ enum AddressLabel {
 
 model Customer {
   id           String         @id @default(cuid())
+  userId       String?        @unique
   name         String
   phone        String         @unique
   email        String?
@@ -406,6 +416,7 @@ model Customer {
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
 
+  user      User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
   city      City?             @relation(fields: [cityId], references: [id])
   addresses CustomerAddress[]
   bookings  Booking[]
@@ -445,6 +456,7 @@ model CustomerAddress {
 
 model Partner {
   id              String               @id @default(cuid())
+  userId          String?              @unique
   name            String
   phone           String               @unique
   email           String?              @unique
@@ -467,6 +479,7 @@ model Partner {
   createdAt       DateTime             @default(now())
   updatedAt       DateTime             @updatedAt
 
+  user        User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
   category    Category?         @relation(fields: [categoryId], references: [id])
   city        City?             @relation(fields: [cityId], references: [id])
   applicant   Applicant?        @relation(fields: [applicantId], references: [id])
@@ -533,9 +546,6 @@ enum ApplicantStatus {
   PENDING
   NEEDS_REVIEW
   DOCS_REVIEW
-  TEST_SCHEDULED
-  TEST_COMPLETED
-  FINAL_APPROVAL
   APPROVED
   REJECTED
 }
@@ -588,10 +598,14 @@ enum ActivityEntityType {
 
 model Applicant {
   id                String               @id @default(cuid())
+  userId            String?              @unique
   name              String
   phone             String
   email             String?
   cnic              String?
+  whatsapp          String?
+  gender            String? // 'Male' | 'Female' (kept as String to match form)
+  dob               DateTime?
   cityId            String?
   categoryId        String?
   address           String?
@@ -608,12 +622,12 @@ model Applicant {
   createdAt         DateTime             @default(now())
   updatedAt         DateTime             @updatedAt
 
+  user      User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
   city      City?               @relation(fields: [cityId], references: [id])
   category  Category?           @relation(fields: [categoryId], references: [id])
   documents ApplicantDocument[]
   areas     ApplicantArea[]
   zones     ApplicantZone[]
-  test      ApplicantTest?
   partner   Partner?
 
   @@index([status])
@@ -667,31 +681,6 @@ model ApplicantDocument {
   @@map("applicant_documents")
 }
 
-model ApplicantTest {
-  id                String    @id @default(cuid())
-  applicantId       String    @unique
-  venueName         String?
-  scheduledAt       DateTime?
-  scoredAt          DateTime?
-  attended          Boolean   @default(false)
-  scoreSafety       Int?
-  scoreTools        Int?
-  scorePractical    Int?
-  scoreCustomer     Int?
-  scoreDocs         Int?
-  totalScore        Int?
-  passed            Boolean?
-  notes             String?
-  scheduledByUserId String?
-  scoredByUserId    String?
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
-
-  applicant Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
-
-  @@map("applicant_tests")
-}
-
 model ActivityLog {
   id          String             @id @default(cuid())
   entityType  ActivityEntityType
@@ -707,19 +696,6 @@ model ActivityLog {
   @@index([entityType, entityId, createdAt(sort: Desc)])
   @@index([actorUserId])
   @@map("activity_logs")
-}
-
-model TestVenue {
-  id        String   @id @default(cuid())
-  name      String
-  address   String
-  city      String
-  capacity  String?
-  active    Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@map("test_venues")
 }
 
 // ---------------------------------------------------------------------------

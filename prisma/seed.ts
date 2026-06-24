@@ -278,7 +278,7 @@ async function upsertUser(email: string, password: string, name: string, role: R
   return prisma.user.upsert({
     where: { email: email.toLowerCase() },
     update: {},
-    create: { email: email.toLowerCase(), passwordHash, name, role },
+    create: { email: email.toLowerCase(), passwordHash, name, roles: [role] },
   });
 }
 

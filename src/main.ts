@@ -1,6 +1,5 @@
 import 'reflect-metadata';
 
-import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -10,6 +9,7 @@ import { Logger } from 'nestjs-pino';
 import { timingSafeEqual } from 'crypto';
 
 import { AppModule } from './app.module';
+import { setupApp } from './setup-app';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
@@ -32,14 +32,8 @@ async function bootstrap(): Promise<void> {
     credentials: true,
   });
 
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: { enableImplicitConversion: true },
-    }),
-  );
+  // Routing + validation config shared with the e2e tests (see setup-app.ts).
+  setupApp(app);
 
   app.enableShutdownHooks();
 

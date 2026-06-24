@@ -38,6 +38,22 @@ export class CreateCustomerDto {
   status?: CustomerStatus;
 }
 
+/**
+ * Customer-app "complete profile" body. The `name`/`email` come from the
+ * logged-in user (the single login identity); only the customer-specific phone
+ * (and optional city) are accepted here.
+ */
+export class CreateMyCustomerDto {
+  @ApiProperty({ example: '+923001234567' })
+  @IsString()
+  phone!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  cityId?: string;
+}
+
 export class UpdateCustomerDto extends PartialType(CreateCustomerDto) {
   @ApiPropertyOptional()
   @IsOptional()

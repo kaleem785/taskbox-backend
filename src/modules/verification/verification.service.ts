@@ -14,9 +14,11 @@ import {
   DocumentType,
   PartnerTier,
   Prisma,
+  Role,
 } from '../../prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
+import { PartnerAuthService } from '../auth/partner-auth.service';
 import { ZonesService } from '../zones/zones.service';
 import { canTransition } from './state-machine';
 import type {
@@ -24,11 +26,10 @@ import type {
   CreateApplicantDto,
   RejectApplicantDto,
   RequestChangesDto,
-  ScheduleTestDto,
-  ScoreTestDto,
   UpdateApplicantDto,
   UpdateDocumentDto,
 } from './dto/applicant.dto';
+import type { ApplyPartnerDto } from './dto/partner-application.dto';
 
 interface Actor {
   id?: string;
@@ -41,8 +42,6 @@ export const VERIFICATION_EVENTS = {
   APPLICANT_APPROVED: 'applicant.approved',
   APPLICANT_REJECTED: 'applicant.rejected',
   APPLICANT_CHANGES_REQUESTED: 'applicant.changesRequested',
-  APPLICANT_TEST_SCHEDULED: 'applicant.testScheduled',
-  APPLICANT_TEST_SCORED: 'applicant.testScored',
 } as const;
 
 @Injectable()
@@ -53,6 +52,7 @@ export class VerificationService {
     private readonly prisma: PrismaService,
     private readonly events: EventEmitter2,
     private readonly zones: ZonesService,
+    private readonly partnerAuth: PartnerAuthService,
   ) {}
 
   // ── Listing & detail ──────────────────────────────────────────────────────
@@ -83,7 +83,6 @@ export class VerificationService {
         documents: { orderBy: { type: 'asc' } },
         areas: { include: { area: { select: { id: true, name: true, cityId: true } } } },
         zones: { include: { zone: { select: { id: true, name: true, areaId: true } } } },
-        test: true,
       },
     });
     if (!applicant) throw new NotFoundException('Applicant not found');
@@ -97,13 +96,17 @@ export class VerificationService {
 
   // ── Create & update ───────────────────────────────────────────────────────
 
-  async create(input: CreateApplicantDto, actor: Actor): Promise<Applicant> {
-    const { areaIds, zoneIds, ...rest } = input;
+  async create(
+    input: CreateApplicantDto & { userId?: string },
+    actor: Actor,
+  ): Promise<Applicant> {
+    const { areaIds, zoneIds, dob, ...rest } = input;
     await this.zones.assertValidCoverage(input.cityId, areaIds, zoneIds);
     const applicant = await this.prisma.$transaction(async (tx) => {
       const a = await tx.applicant.create({
         data: {
           ...rest,
+          ...(dob ? { dob: new Date(dob) } : {}),
           areas: areaIds?.length
             ? { create: areaIds.map((areaId) => ({ areaId })) }
             : undefined,
@@ -142,13 +145,23 @@ export class VerificationService {
   }
 
   /**
-   * Public app submission. Forces `status: PENDING` and `source: 'App'`, and
-   * dedupes by phone: if a PENDING applicant with the same phone already exists,
-   * it is refreshed and returned instead of creating a duplicate.
+   * Authenticated app submission. The applicant is tied to the logged-in user;
+   * `name`/`email` come from that identity, not the body. Dedupes by `userId`:
+   * one open (non-terminal) application per user — a second apply refreshes the
+   * existing one instead of creating a duplicate.
    */
-  async applyFromApp(input: CreateApplicantDto): Promise<Applicant> {
+  async applyFromApp(userId: string, input: ApplyPartnerDto): Promise<Applicant> {
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { id: true, name: true, email: true },
+    });
     const existing = await this.prisma.applicant.findFirst({
-      where: { phone: input.phone, status: ApplicantStatus.PENDING },
+      where: {
+        userId: user.id,
+        status: {
+          notIn: [ApplicantStatus.APPROVED, ApplicantStatus.REJECTED],
+        },
+      },
       orderBy: { createdAt: 'desc' },
     });
     if (existing) {
@@ -159,9 +172,30 @@ export class VerificationService {
       });
     }
     return this.create(
-      { ...input, source: input.source ?? 'App' },
-      { name: 'Partner App' },
+      {
+        ...input,
+        name: user.name,
+        email: user.email ?? undefined,
+        userId: user.id,
+        source: 'App',
+      },
+      { name: user.name },
     );
+  }
+
+  /** The caller's most recent application + status (for the pre-approval app screen). */
+  async getMyApplication(userId: string) {
+    return this.prisma.applicant.findFirst({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        category: { select: { id: true, name: true } },
+        city: { select: { id: true, name: true } },
+        documents: { orderBy: { type: 'asc' } },
+        areas: { include: { area: { select: { id: true, name: true } } } },
+        zones: { include: { zone: { select: { id: true, name: true } } } },
+      },
+    });
   }
 
   // ── Documents ─────────────────────────────────────────────────────────────
@@ -230,106 +264,13 @@ export class VerificationService {
     return this.get(id);
   }
 
-  async scheduleTest(id: string, input: ScheduleTestDto, actor: Actor) {
-    const scheduledAt = new Date(input.scheduledAt);
-    if (Number.isNaN(scheduledAt.getTime())) {
-      throw new BadRequestException('scheduledAt must be a valid ISO date');
-    }
-    await this.prisma.$transaction(async (tx) => {
-      await tx.applicantTest.upsert({
-        where: { applicantId: id },
-        create: {
-          applicantId: id,
-          scheduledAt,
-          venueName: input.venueName,
-          scheduledByUserId: actor.id,
-        },
-        update: {
-          scheduledAt,
-          venueName: input.venueName,
-          scheduledByUserId: actor.id,
-        },
-      });
-    });
-    await this.transition(id, ApplicantStatus.TEST_SCHEDULED, {
-      event: 'test.scheduled',
-      detail: `Test scheduled for ${scheduledAt.toISOString()}${input.venueName ? ' at ' + input.venueName : ''}`,
-      actor,
-      color: '#42A5F5',
-    });
-    this.events.emit(VERIFICATION_EVENTS.APPLICANT_TEST_SCHEDULED, {
-      applicantId: id,
-      scheduledAt,
-    });
-    return this.get(id);
-  }
-
-  async scoreTest(id: string, input: ScoreTestDto, actor: Actor) {
-    const total =
-      (input.scoreSafety ?? 0) +
-      (input.scoreTools ?? 0) +
-      (input.scorePractical ?? 0) +
-      (input.scoreCustomer ?? 0) +
-      (input.scoreDocs ?? 0);
-    const passed = input.attended && total >= 70;
-
-    await this.prisma.applicantTest.update({
-      where: { applicantId: id },
-      data: {
-        attended: input.attended,
-        scoreSafety: input.scoreSafety,
-        scoreTools: input.scoreTools,
-        scorePractical: input.scorePractical,
-        scoreCustomer: input.scoreCustomer,
-        scoreDocs: input.scoreDocs,
-        totalScore: total,
-        passed,
-        notes: input.notes,
-        scoredAt: new Date(),
-        scoredByUserId: actor.id,
-      },
-    });
-
-    if (passed) {
-      await this.transition(id, ApplicantStatus.TEST_COMPLETED, {
-        event: 'test.passed',
-        detail: `Score ${total}/100`,
-        actor,
-        color: '#00C853',
-      });
-      // Auto-advance to FINAL_APPROVAL queue
-      await this.transition(id, ApplicantStatus.FINAL_APPROVAL, {
-        event: 'finalApproval.queued',
-        detail: 'Awaiting admin final approval',
-        actor,
-        color: '#1E88E5',
-      });
-    } else {
-      await this.transition(id, ApplicantStatus.TEST_COMPLETED, {
-        event: 'test.failed',
-        detail: input.attended ? `Score ${total}/100 below pass mark` : 'Absent',
-        actor,
-        color: '#E53935',
-      });
-    }
-    this.events.emit(VERIFICATION_EVENTS.APPLICANT_TEST_SCORED, {
-      applicantId: id,
-      totalScore: total,
-      passed,
-    });
-    return this.get(id);
-  }
-
   async approve(id: string, input: ApproveApplicantDto, actor: Actor) {
     const applicant = await this.prisma.applicant.findUnique({
       where: { id },
       include: { documents: true, areas: true, zones: true },
     });
     if (!applicant) throw new NotFoundException('Applicant not found');
-    if (
-      applicant.status !== ApplicantStatus.FINAL_APPROVAL &&
-      applicant.status !== ApplicantStatus.TEST_COMPLETED
-    ) {
+    if (applicant.status !== ApplicantStatus.DOCS_REVIEW) {
       throw new BadRequestException(
         `Cannot approve from status ${applicant.status}`,
       );
@@ -345,21 +286,59 @@ export class VerificationService {
     }
     await this.zones.assertValidCoverage(applicant.cityId, areaIds, zoneIds);
 
+    // An accountless (admin-created) applicant needs an email to provision a login.
+    if (!applicant.userId && !applicant.email) {
+      throw new BadRequestException(
+        'Applicant has no email — cannot provision a partner login',
+      );
+    }
+
     // Carry over documents (same opaque R2 keys) + derive profile photo.
     const docsWithFiles = applicant.documents.filter((d) => d.fileKey);
     const selfieKey = applicant.documents.find(
       (d) => d.type === DocumentType.SELFIE && d.fileKey,
     )?.fileKey;
 
+    // Credential bootstrap depends on path. An applicant who applied from the
+    // app already has a login (userId) — approval just links the Partner and
+    // adds the PARTNER role (additive: a customer keeps CUSTOMER). An admin-
+    // created applicant has no account — provision one + activation email.
     let partner;
+    let welcome: { email: string; name: string; otp: string } | null = null;
     try {
       partner = await this.prisma.$transaction(async (tx) => {
+        let userId: string;
+        if (applicant.userId) {
+          const u = await tx.user.findUniqueOrThrow({
+            where: { id: applicant.userId },
+            select: { roles: true },
+          });
+          const roles = Array.from(new Set([...u.roles, Role.PARTNER]));
+          await tx.user.update({
+            where: { id: applicant.userId },
+            data: { roles: { set: roles } },
+          });
+          userId = applicant.userId;
+        } else {
+          const user = await this.partnerAuth.provisionNewPartnerUser(tx, {
+            email: applicant.email!,
+            name: applicant.name,
+          });
+          const otp = await this.partnerAuth.issueActivationTx(tx, user.id);
+          welcome = { email: user.email, name: user.name, otp };
+          userId = user.id;
+        }
+
         const p = await tx.partner.create({
           data: {
+            userId,
             name: applicant.name,
             phone: applicant.phone,
             email: applicant.email,
             cnic: applicant.cnic,
+            whatsapp: applicant.whatsapp,
+            gender: applicant.gender,
+            dob: applicant.dob,
             address: applicant.address,
             experience: applicant.experience,
             categoryId: applicant.categoryId,
@@ -417,6 +396,14 @@ export class VerificationService {
         );
       }
       throw err;
+    }
+
+    // Activation email only for the accountless (provisioned) path. Authenticated
+    // applicants already have a password and get no email. Sent post-commit so a
+    // rolled-back approval never emails.
+    if (welcome) {
+      const w = welcome as { email: string; name: string; otp: string };
+      await this.partnerAuth.sendWelcomeEmail(w.email, w.name, w.otp);
     }
 
     this.events.emit(VERIFICATION_EVENTS.APPLICANT_APPROVED, {

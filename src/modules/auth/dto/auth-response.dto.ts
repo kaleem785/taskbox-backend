@@ -8,8 +8,8 @@ export class AuthUserDto {
   email!: string;
   @ApiProperty()
   name!: string;
-  @ApiProperty({ enum: Role })
-  role!: Role;
+  @ApiProperty({ enum: Role, isArray: true })
+  roles!: Role[];
 }
 
 export class TokenPairDto {

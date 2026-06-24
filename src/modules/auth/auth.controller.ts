@@ -22,9 +22,20 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { LoginDto } from './dto/login.dto';
 import { LoginResponseDto, TokenPairDto } from './dto/auth-response.dto';
 import { RefreshDto } from './dto/refresh.dto';
+import { RegisterDto } from './dto/register.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 
-const AUTH_THROTTLE = { default: { limit: 5, ttl: 15 * 60 * 1000 } };
+const MIN = 60 * 1000;
+
+// Per-IP throttles, tuned by endpoint risk. The IP is the throttle key, and our
+// users sit largely behind carrier-grade NAT (shared IPs), so login/refresh need
+// headroom while OTP/enumeration endpoints stay tight. A short window (login)
+// self-heals quickly for legitimately-shared IPs.
+const LOGIN_THROTTLE = { default: { limit: 10, ttl: 1 * MIN } };
+const REGISTER_THROTTLE = { default: { limit: 10, ttl: 15 * MIN } };
+const FORGOT_THROTTLE = { default: { limit: 5, ttl: 15 * MIN } };
+const RESET_THROTTLE = { default: { limit: 10, ttl: 15 * MIN } };
+const REFRESH_THROTTLE = { default: { limit: 60, ttl: 15 * MIN } };
 
 @ApiTags('auth')
 @Controller('auth')
@@ -35,7 +46,7 @@ export class AuthController {
   ) {}
 
   @Public()
-  @Throttle(AUTH_THROTTLE)
+  @Throttle(LOGIN_THROTTLE)
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Log in with email + password' })
@@ -45,7 +56,17 @@ export class AuthController {
   }
 
   @Public()
-  @Throttle({ default: { limit: 30, ttl: 15 * 60 * 1000 } })
+  @Throttle(REGISTER_THROTTLE)
+  @Post('register')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Self-signup (no business role yet); returns a token pair' })
+  @ApiOkResponse({ type: LoginResponseDto })
+  register(@Body() dto: RegisterDto) {
+    return this.auth.register(dto.email, dto.password, dto.name);
+  }
+
+  @Public()
+  @Throttle(REFRESH_THROTTLE)
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Rotate refresh token; returns a new token pair' })
@@ -63,7 +84,7 @@ export class AuthController {
   }
 
   @Public()
-  @Throttle(AUTH_THROTTLE)
+  @Throttle(FORGOT_THROTTLE)
   @Post('forgot-password')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -75,7 +96,7 @@ export class AuthController {
   }
 
   @Public()
-  @Throttle(AUTH_THROTTLE)
+  @Throttle(RESET_THROTTLE)
   @Post('reset-password')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Reset password using OTP from email' })

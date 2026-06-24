@@ -8,13 +8,10 @@ export const TRANSITIONS: Record<ApplicantStatus, ApplicantStatus[]> = {
   PENDING: [ApplicantStatus.DOCS_REVIEW, ApplicantStatus.NEEDS_REVIEW, ApplicantStatus.REJECTED],
   NEEDS_REVIEW: [ApplicantStatus.DOCS_REVIEW, ApplicantStatus.REJECTED],
   DOCS_REVIEW: [
+    ApplicantStatus.APPROVED,
     ApplicantStatus.NEEDS_REVIEW,
-    ApplicantStatus.TEST_SCHEDULED,
     ApplicantStatus.REJECTED,
   ],
-  TEST_SCHEDULED: [ApplicantStatus.TEST_COMPLETED, ApplicantStatus.REJECTED],
-  TEST_COMPLETED: [ApplicantStatus.FINAL_APPROVAL, ApplicantStatus.REJECTED],
-  FINAL_APPROVAL: [ApplicantStatus.APPROVED, ApplicantStatus.REJECTED],
   APPROVED: [],
   REJECTED: [],
 };

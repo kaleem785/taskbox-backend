@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -206,6 +207,56 @@ export class StorageService {
       expiresAt: new Date(Date.now() + UPLOAD_TTL_SECONDS * 1000).toISOString(),
       maxSize: rule.maxBytes,
     };
+  }
+
+  /**
+   * Post-upload verification for the presigned (client→R2 direct) flow. The
+   * server never sees the bytes on a presigned PUT, so before a client-supplied
+   * `key` is persisted we HEAD the object to confirm it (a) lives under the
+   * expected purpose+entity prefix — so a scoped token can't attach someone
+   * else's or a non-matching object — and (b) actually exists in R2 with a
+   * stored Content-Type / size that satisfies the same PURPOSE_RULES the presign
+   * enforced. Throws if any check fails. Not needed for the server-side upload
+   * paths, which already validate the real bytes.
+   */
+  async assertUploadedObject(input: {
+    key: string;
+    purpose: UploadPurpose;
+    entityId: string;
+  }): Promise<{ contentType?: string; size: number }> {
+    const rule = PURPOSE_RULES[input.purpose];
+    if (!rule) throw new BadRequestException(`Unknown purpose: ${input.purpose}`);
+    if (!input.key.startsWith(rule.prefix(input.entityId))) {
+      throw new BadRequestException(
+        'fileKey does not match the expected upload location',
+      );
+    }
+    if (!this.client) {
+      throw new InternalServerErrorException('Object storage not configured');
+    }
+
+    let head;
+    try {
+      head = await this.client.send(
+        new HeadObjectCommand({ Bucket: this.bucket, Key: input.key }),
+      );
+    } catch {
+      throw new BadRequestException('Uploaded file not found in storage');
+    }
+
+    const contentType = head.ContentType;
+    const size = head.ContentLength ?? 0;
+    if (contentType && !rule.mimeAllowlist.includes(contentType)) {
+      throw new BadRequestException(
+        `Stored file type not allowed for ${input.purpose}: ${contentType}`,
+      );
+    }
+    if (size <= 0 || size > rule.maxBytes) {
+      throw new BadRequestException(
+        `Stored file size invalid for ${input.purpose}: ${size} bytes`,
+      );
+    }
+    return { contentType, size };
   }
 
   /**

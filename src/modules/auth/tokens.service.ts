@@ -9,11 +9,12 @@ import * as argon2 from 'argon2';
 import { randomBytes } from 'crypto';
 
 import { PrismaService } from '../../prisma/prisma.service';
+import { parseDurationToMs } from './otp.util';
 
 export interface AccessTokenPayload {
   sub: string;
   email: string;
-  role: Role;
+  roles: Role[];
 }
 
 const REFRESH_BYTES = 48;
@@ -49,7 +50,7 @@ export class TokensService {
     const payload: AccessTokenPayload = {
       sub: user.id,
       email: user.email,
-      role: user.role,
+      roles: user.roles,
     };
     return this.jwt.signAsync(payload);
   }
@@ -153,23 +154,5 @@ export class TokensService {
 
   private refreshTtlMs(): number {
     return parseDurationToMs(this.config.getOrThrow<string>('jwt.refreshTtl'));
-  }
-}
-
-function parseDurationToMs(input: string): number {
-  const m = /^(\d+)\s*([smhd])?$/.exec(input.trim());
-  if (!m) return Number(input);
-  const value = Number(m[1]);
-  switch (m[2]) {
-    case 's':
-      return value * 1000;
-    case 'm':
-      return value * 60 * 1000;
-    case 'h':
-      return value * 60 * 60 * 1000;
-    case 'd':
-      return value * 24 * 60 * 60 * 1000;
-    default:
-      return value * 1000;
   }
 }

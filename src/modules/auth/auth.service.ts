@@ -1,20 +1,24 @@
 import {
+  ConflictException,
   Injectable,
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { User } from '../../prisma/client';
+import { Role, User } from '../../prisma/client';
 import * as argon2 from 'argon2';
-import { randomInt, timingSafeEqual } from 'crypto';
 
 import { PrismaService } from '../../prisma/prisma.service';
 import { EmailService } from '../notifications/email.service';
 import { UsersService } from '../users/users.service';
 import { TokensService } from './tokens.service';
-
-const OTP_LENGTH = 6;
-const OTP_TTL_MS = 15 * 60 * 1000;
+import {
+  OTP_LENGTH,
+  OTP_TTL_MS,
+  constantTimeBoolEq,
+  escapeHtml,
+  generateNumericOtp,
+} from './otp.util';
 
 @Injectable()
 export class AuthService {
@@ -34,6 +38,29 @@ export class AuthService {
     const ok = await this.users.verifyPassword(user, password);
     if (!ok) throw new UnauthorizedException('Invalid credentials');
 
+    const pair = await this.tokens.issueTokenPair(user);
+    return { ...pair, user: this.publicUser(user) };
+  }
+
+  /**
+   * Public self-signup for the customer/partner apps. Creates the single login
+   * identity with NO business role yet — CUSTOMER is added when the customer
+   * profile is completed, PARTNER on partner approval. Returns a token pair
+   * (auto-login). A duplicate email is a 409 ("log in instead").
+   */
+  async register(email: string, password: string, name: string) {
+    const existing = await this.users.findByEmail(email);
+    if (existing) {
+      throw new ConflictException(
+        'An account with this email already exists — log in instead.',
+      );
+    }
+    const user = await this.users.create({
+      email,
+      password,
+      name,
+      roles: [] as Role[],
+    });
     const pair = await this.tokens.issueTokenPair(user);
     return { ...pair, user: this.publicUser(user) };
   }
@@ -123,31 +150,7 @@ export class AuthService {
       id: user.id,
       email: user.email,
       name: user.name,
-      role: user.role,
+      roles: user.roles,
     };
   }
-}
-
-function generateNumericOtp(length: number): string {
-  let out = '';
-  for (let i = 0; i < length; i++) out += randomInt(0, 10).toString();
-  return out;
-}
-
-function constantTimeBoolEq(a: boolean, b: boolean): boolean {
-  const ba = Buffer.from([a ? 1 : 0]);
-  const bb = Buffer.from([b ? 1 : 0]);
-  return timingSafeEqual(ba, bb);
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => {
-    switch (c) {
-      case '&': return '&amp;';
-      case '<': return '&lt;';
-      case '>': return '&gt;';
-      case '"': return '&quot;';
-      default: return '&#39;';
-    }
-  });
 }

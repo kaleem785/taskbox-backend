@@ -15,7 +15,7 @@ import type { AuthUser } from '../decorators/current-user.decorator';
 interface JwtPayload {
   sub: string;
   email: string;
-  role: AuthUser['role'];
+  roles: AuthUser['roles'];
 }
 
 @Injectable()
@@ -41,7 +41,11 @@ export class JwtAuthGuard implements CanActivate {
       const payload = await this.jwtService.verifyAsync<JwtPayload>(token, {
         secret: this.config.getOrThrow<string>('jwt.accessSecret'),
       });
-      request.user = { id: payload.sub, email: payload.email, role: payload.role };
+      request.user = {
+        id: payload.sub,
+        email: payload.email,
+        roles: payload.roles ?? [],
+      };
       return true;
     } catch (err) {
       if (err instanceof TokenExpiredError) {
