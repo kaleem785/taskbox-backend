@@ -983,4 +983,80 @@ export class CatalogService {
     ]);
     return { sectionId, orderedIds };
   }
+
+  // ── Mobile aggregators (customer app, public) ────────────────────────────
+
+  /** Home screen: category grid + admin-curated home sections in one call. */
+  async getMobileHome() {
+    const [categories, sections] = await Promise.all([
+      this.listCategories({ activeOnly: true }),
+      this.getHomeLayout(),
+    ]);
+    return { categories, sections };
+  }
+
+  /**
+   * "Top Services" = admin-flagged `isPopular` services, optionally scoped to a
+   * category and/or city. Same SERVICE_INCLUDE shape as the browse list.
+   */
+  listTopServices(
+    opts: { categoryId?: string; cityId?: string; limit?: number } = {},
+  ) {
+    return this.prisma.service.findMany({
+      where: {
+        active: true,
+        isPopular: true,
+        ...(opts.categoryId ? { categoryId: opts.categoryId } : {}),
+        ...(opts.cityId ? { cities: { some: { cityId: opts.cityId } } } : {}),
+      },
+      orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
+      take: opts.limit ?? 10,
+      include: CatalogService.SERVICE_INCLUDE,
+    });
+  }
+
+  /**
+   * Category detail screen: the category, its "Top Services" row (isPopular,
+   * within this category) and the full active service list.
+   */
+  async getMobileCategory(id: string, opts: { cityId?: string } = {}) {
+    const category = await this.getCategory(id);
+    const [topServices, services] = await Promise.all([
+      this.listTopServices({ categoryId: id, cityId: opts.cityId, limit: 10 }),
+      this.listServices({
+        categoryId: id,
+        cityId: opts.cityId,
+        activeOnly: true,
+      }),
+    ]);
+    return { category, topServices, services };
+  }
+
+  /** Tabs that have at least one active variant in this service. */
+  getServiceTabs(serviceId: string) {
+    const now = new Date();
+    return this.prisma.tab.findMany({
+      where: {
+        ...windowWhere(now),
+        variants: { some: { variant: { serviceId, active: true } } },
+      },
+      orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
+      select: { id: true, slug: true, name: true },
+    });
+  }
+
+  /**
+   * Service detail screen: service header, its non-empty variant tabs, the
+   * variant list (optionally narrowed to a tab) and packages (rendered as the
+   * final "Packages" tab on the client).
+   */
+  async getMobileService(id: string, opts: { tabSlug?: string } = {}) {
+    const service = await this.getService(id);
+    const [tabs, variants, packages] = await Promise.all([
+      this.getServiceTabs(id),
+      this.listVariants(id, { activeOnly: true, tabSlug: opts.tabSlug }),
+      this.listPackages(id, { activeOnly: true }),
+    ]);
+    return { service, tabs, variants, packages };
+  }
 }
